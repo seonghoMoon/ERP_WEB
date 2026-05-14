@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>공지사항 — 서울산전 발주 포털</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <style>
+    /* 관리자 등록 폼 */
+    .admin-form { display:none; }
+    .admin-form.open { display:block; }
+    #noticeFormCard { border-top: 3px solid var(--red); }
+  </style>
+</head>
+<body>
+  <header class="header" id="layoutHeader"></header>
+  <aside class="sidebar" id="layoutSidebar"></aside>
+
+  <main class="main-content">
+    <div class="page-header">
+      <div class="page-title">공지사항</div>
+      <!-- 관리자만 표시 -->
+      <button id="btnOpenForm" class="btn btn-primary btn-sm"
+              onclick="toggleForm()" style="display:none;">＋ 공지 등록</button>
+    </div>
+
+    <!-- 관리자 등록 폼 -->
+    <div class="card admin-form" id="noticeFormCard">
+      <div class="card-title">📝 공지사항 등록</div>
+      <form id="noticeForm" enctype="multipart/form-data">
+        <div class="form-group">
+          <label>제목 <span style="color:var(--red);">*</span></label>
+          <input type="text" id="noticeTitle" class="form-control" placeholder="공지 제목을 입력하세요" required>
+        </div>
+        <div class="form-group">
+          <label>내용</label>
+          <textarea id="noticeContent" class="form-control" rows="5"
+                    style="resize:vertical; min-height:100px;" placeholder="공지 내용을 입력하세요"></textarea>
+        </div>
+        <div class="form-group">
+          <label>첨부파일 <span style="font-size:11px; color:var(--text-sub);">(PDF, 이미지 / 최대 20MB)</span></label>
+          <input type="file" id="noticeFile" class="form-control" accept=".pdf,.jpg,.jpeg,.png,.gif">
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" onclick="toggleForm()">취소</button>
+          <button type="submit" class="btn btn-primary">등록</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- 공지 목록 -->
+    <div class="card">
+      <div class="card-title">📢 공지 목록</div>
+      <div id="noticeList">
+        <p style="color:#999; text-align:center; padding:30px 0; font-size:13px;">로딩 중...</p>
+      </div>
+    </div>
+
+    <!-- 공지 상세 -->
+    <div class="card" id="noticeDetail" style="display:none;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px; gap:12px;">
+        <div>
+          <div style="font-size:11px; color:var(--red); font-weight:700; margin-bottom:4px;">NOTICE</div>
+          <div id="detailTitle" style="font-size:16px; font-weight:700; color:var(--charcoal);"></div>
+          <div id="detailDate"  style="font-size:12px; color:var(--text-sub); margin-top:4px;"></div>
+        </div>
+        <div style="display:flex; gap:6px; flex-shrink:0;">
+          <!-- 관리자만 표시 -->
+          <button id="btnDelete" class="btn btn-danger btn-sm"
+                  onclick="deleteNotice()" style="display:none;">삭제</button>
+          <button class="btn btn-secondary btn-sm" onclick="closeDetail()">닫기</button>
+        </div>
+      </div>
+      <hr style="border:none; border-top:1px solid var(--border); margin-bottom:16px;">
+      <div id="detailContent" style="line-height:1.8; white-space:pre-wrap; font-size:13.5px; color:var(--text);"></div>
+      <div id="detailFile" style="margin-top:20px;"></div>
+    </div>
+  </main>
+
+  <script src="/assets/js/common.js"></script>
+  <script>
+    let isAdmin = false;
+    let currentSeq = null;
+
+    (async () => {
+      const session = await checkSession();
+      if (!session) return;
+      renderLayout('notice');
+      setHeaderUserInfo(session);
+
+      isAdmin = !!session.isAdmin;
+      if (isAdmin) {
+        document.getElementById('btnOpenForm').style.display = 'inline-flex';
+      }
+
+      await loadNotices();
+    })();
+
+    // ── 등록 폼 토글 ──
+    function toggleForm() {
+      const card = document.getElementById('noticeFormCard');
+      card.classList.toggle('open');
+      if (card.classList.contains('open')) {
+        card.scrollIntoView({ behavior: 'smooth' });
+      } else {
+        document.getElementById('noticeForm').reset();
+      }
+    }
+
+    // ── 공지 목록 ──
+    async function loadNotices() {
+      const listEl = document.getElementById('noticeList');
+      try {
+        const res  = await fetch('/api/notices');
+        const data = await res.json();
+
+        if (!data.success || data.data.length === 0) {
+          listEl.innerHTML = '<p style="color:#999; text-align:center; padding:40px 0; font-size:13px;">등록된 공지사항이 없습니다.</p>';
+          return;
+        }
+
+        listEl.innerHTML = data.data.map((n, i) => `
+          <div class="notice-row" onclick="loadDetail(${n.Notice_Seq})">
+            <div class="notice-num">${data.data.length - i}</div>
+            <div class="notice-title">${n.Notice_Title}</div>
+            ${n.File_Name ? `<div class="notice-attach" title="${n.File_Name}">📎</div>` : ''}
+            <div class="notice-date">${n.Ins_Date}</div>
+          </div>
+        `).join('');
+      } catch {
+        listEl.innerHTML = '<p style="color:#c53030; text-align:center; padding:40px 0; font-size:13px;">공지사항을 불러오지 못했습니다.</p>';
+      }
+    }
+
+    // ── 공지 상세 ──
+    async function loadDetail(seq) {
+      currentSeq = seq;
+      const detailEl = document.getElementById('noticeDetail');
+      detailEl.style.display = 'block';
+      document.getElementById('detailTitle').textContent = '로딩 중...';
+      document.getElementById('detailDate').textContent  = '';
+      document.getElementById('detailContent').textContent = '';
+      document.getElementById('detailFile').innerHTML = '';
+
+      // 관리자 삭제 버튼
+      document.getElementById('btnDelete').style.display = isAdmin ? 'inline-flex' : 'none';
+
+      try {
+        const res  = await fetch(`/api/notices/${seq}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const n = data.data;
+
+        document.getElementById('detailTitle').textContent   = n.Notice_Title;
+        document.getElementById('detailDate').textContent    = `등록일: ${n.Ins_Date}`;
+        document.getElementById('detailContent').textContent = n.Notice_Content || '';
+
+        if (n.File_Path) {
+          const ext    = (n.File_Type || '').toLowerCase();
+          const fileEl = document.getElementById('detailFile');
+          if (ext === 'pdf') {
+            fileEl.innerHTML = `
+              <div style="border:1px solid var(--border); border-radius:6px; overflow:hidden;">
+                <iframe src="/api/notices/file/${n.File_Path}"
+                  style="width:100%; height:640px; border:none;"></iframe>
+              </div>`;
+          } else if (['jpg','jpeg','png','gif'].includes(ext)) {
+            fileEl.innerHTML = `<img src="/api/notices/file/${n.File_Path}"
+              style="max-width:100%; border-radius:6px; border:1px solid var(--border);" alt="${n.File_Name}">`;
+          }
+        }
+
+        detailEl.scrollIntoView({ behavior: 'smooth' });
+      } catch {
+        document.getElementById('detailTitle').textContent = '불러오기 실패';
+      }
+    }
+
+    function closeDetail() {
+      document.getElementById('noticeDetail').style.display = 'none';
+      currentSeq = null;
+    }
+
+    // ── 공지 삭제 (관리자) ──
+    async function deleteNotice() {
+      if (!currentSeq) return;
+      if (!confirm('이 공지사항을 삭제하시겠습니까?')) return;
+
+      try {
+        const res  = await fetch(`/api/notices/${currentSeq}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('공지사항이 삭제되었습니다.');
+          closeDetail();
+          await loadNotices();
+        } else {
+          showToast(data.message, 'error');
+        }
+      } catch {
+        showToast('삭제 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    // ── 공지 등록 (관리자) ──
+    document.getElementById('noticeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title   = document.getElementById('noticeTitle').value.trim();
+      const content = document.getElementById('noticeContent').value;
+      const file    = document.getElementById('noticeFile').files[0];
+
+      if (!title) { showToast('제목을 입력하세요.', 'error'); return; }
+
+      const formData = new FormData();
+      formData.append('title', title);
+      formData.append('content', content);
+      if (file) formData.append('file', file);
+
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.disabled = true; btn.textContent = '등록 중...';
+
+      try {
+        const res  = await fetch('/api/notices', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (data.success) {
+          showToast('공지사항이 등록되었습니다.');
+          document.getElementById('noticeForm').reset();
+          document.getElementById('noticeFormCard').classList.remove('open');
+          await loadNotices();
+        } else {
+          showToast(data.message, 'error');
+        }
+      } catch {
+        showToast('등록 중 오류가 발생했습니다.', 'error');
+      } finally {
+        btn.disabled = false; btn.textContent = '등록';
+      }
+    });
+  </script>
+</body>
+</html>

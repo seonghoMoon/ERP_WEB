@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>발주등록 — 서울산전 발주 포털</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <header class="header" id="layoutHeader"></header>
+  <aside class="sidebar" id="layoutSidebar"></aside>
+
+  <main class="main-content">
+    <div class="page-header">
+      <div class="page-title">발주등록</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📋 발주 입력</div>
+
+      <!-- 툴바 -->
+      <div class="toolbar">
+        <div class="form-group">
+          <label>발주일자</label>
+          <input type="date" id="planDate" class="form-control">
+        </div>
+        <div style="display:flex; gap:8px; align-items:flex-end;">
+          <button class="btn btn-secondary" onclick="addRow()">＋ 행 추가</button>
+          <button class="btn btn-outline btn-sm" onclick="deleteSelectedRows()">선택 삭제</button>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-primary" onclick="savePlans()">💾 저장</button>
+        </div>
+      </div>
+
+      <!-- 그리드 -->
+      <div class="table-wrap">
+        <table id="planGrid">
+          <thead>
+            <tr>
+              <th style="width:36px;"><input type="checkbox" id="checkAll" onclick="toggleAll(this)"></th>
+              <th style="width:110px;">발주일자</th>
+              <th style="width:120px;">품목코드</th>
+              <th style="min-width:160px;">품명</th>
+              <th style="min-width:120px;">규격</th>
+              <th style="width:80px;">수량</th>
+              <th style="width:110px;">단가</th>
+              <th style="width:120px;">금액</th>
+              <th style="width:110px;">납기일</th>
+              <th style="min-width:120px;">비고</th>
+            </tr>
+          </thead>
+          <tbody id="planBody">
+            <tr id="emptyRow">
+              <td colspan="10" style="padding:40px; color:#aaa; font-size:13px;">
+                행 추가 버튼을 눌러 발주 항목을 입력하세요.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- 품목 선택 팝업 -->
+  <div class="popup-overlay" id="itemPopup">
+    <div class="popup-box">
+      <div class="popup-header">
+        품목 선택
+        <button class="btn btn-secondary btn-sm" onclick="closeItemPopup()">✕ 닫기</button>
+      </div>
+      <div class="popup-body">
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <select id="filterDae" class="form-control" onchange="onDaeChange()">
+            <option value="">대분류 전체</option>
+          </select>
+          <select id="filterJung" class="form-control" onchange="onJungChange()" disabled>
+            <option value="">중분류 전체</option>
+          </select>
+          <select id="filterSo" class="form-control" onchange="searchItems()" disabled>
+            <option value="">소분류 전체</option>
+          </select>
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input type="text" id="itemSearch" class="form-control"
+                 placeholder="품목코드 / 품명 / 규격 검색 후 Enter"
+                 onkeydown="if(event.key==='Enter') searchItems()">
+          <button class="btn btn-primary btn-sm" onclick="searchItems()">검색</button>
+        </div>
+        <div id="itemBody" style="overflow-y:auto;">
+          <p style="padding:30px; color:#aaa; text-align:center; font-size:13px;">검색어를 입력하세요.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/js/common.js"></script>
+  <script>
+    let currentRowIndex = null;
+
+    (async () => {
+      const session = await checkSession();
+      if (!session) return;
+      renderLayout('plan-register');
+      setHeaderUserInfo(session);
+      document.getElementById('planDate').value = todayDisplay();
+    })();
+
+    // ── 행 추가 ──
+    function addRow() {
+      const emptyRow = document.getElementById('emptyRow');
+      if (emptyRow) emptyRow.remove();
+
+      const tbody = document.getElementById('planBody');
+      const idx   = tbody.rows.length;
+      const date  = document.getElementById('planDate').value;
+      const tr    = document.createElement('tr');
+      tr.dataset.rowIdx = idx;
+      tr.innerHTML = `
+        <td><input type="checkbox" class="row-check"></td>
+        <td><input type="date" class="grid-input plan-date" value="${date}"></td>
+        <td>
+          <div style="display:flex; gap:4px;">
+            <input type="text" class="grid-input item-code" readonly placeholder="선택" style="min-width:70px;">
+            <button class="btn btn-secondary btn-sm" onclick="openItemPopup(${idx})" style="padding:4px 8px;">…</button>
+          </div>
+        </td>
+        <td><input type="text" class="grid-input item-name" readonly style="min-width:120px;"></td>
+        <td><input type="text" class="grid-input item-model" readonly style="min-width:90px;"></td>
+        <td><input type="number" class="grid-input qty" min="0" step="1"
+                   oninput="calcAmt(${idx})" value="" placeholder="0" style="text-align:right;"></td>
+        <td><input type="number" class="grid-input price" min="0" step="0.000001"
+                   oninput="calcAmt(${idx})" value="" placeholder="0" style="text-align:right;" readonly></td>
+        <td><input type="text" class="grid-input amt" readonly value="" placeholder="0" style="text-align:right;"></td>
+        <td><input type="date" class="grid-input delivr-date"></td>
+        <td><input type="text" class="grid-input special-data" placeholder="비고"></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    function calcAmt(idx) {
+      const tr = document.querySelector(`tr[data-row-idx="${idx}"]`);
+      if (!tr) return;
+      const qty   = parseFloat(tr.querySelector('.qty').value)   || 0;
+      const price = parseFloat(tr.querySelector('.price').value) || 0;
+      tr.querySelector('.amt').value = qty && price ? formatNumber(qty * price) : '';
+    }
+
+    function toggleAll(master) {
+      document.querySelectorAll('.row-check').forEach(cb => { cb.checked = master.checked; });
+    }
+
+    function deleteSelectedRows() {
+      const checked = document.querySelectorAll('.row-check:checked');
+      if (checked.length === 0) { showToast('삭제할 행을 선택하세요.', 'error'); return; }
+      checked.forEach(cb => cb.closest('tr').remove());
+      // 인덱스 재정렬
+      document.querySelectorAll('#planBody tr[data-row-idx]').forEach((tr, i) => {
+        tr.dataset.rowIdx = i;
+        tr.querySelector('button')?.setAttribute('onclick', `openItemPopup(${i})`);
+        tr.querySelectorAll('[oninput]').forEach(el => el.setAttribute('oninput', `calcAmt(${i})`));
+      });
+      if (document.querySelectorAll('#planBody tr').length === 0) {
+        const tbody = document.getElementById('planBody');
+        tbody.innerHTML = `<tr id="emptyRow"><td colspan="10" style="padding:40px; color:#aaa; font-size:13px;">행 추가 버튼을 눌러 발주 항목을 입력하세요.</td></tr>`;
+      }
+    }
+
+    async function savePlans() {
+      const planDate = toDbDate(document.getElementById('planDate').value);
+      if (!planDate) { showToast('발주일자를 선택하세요.', 'error'); return; }
+
+      const rows = [];
+      let hasError = false;
+      document.querySelectorAll('#planBody tr[data-row-idx]').forEach(tr => {
+        const itemCode  = tr.querySelector('.item-code').value.trim();
+        const rowDate   = toDbDate(tr.querySelector('.plan-date').value);
+        if (!itemCode)  { hasError = true; return; }
+        if (!rowDate)   { hasError = true; return; }
+        const qty         = parseFloat(tr.querySelector('.qty').value)   || 0;
+        const price       = parseFloat(tr.querySelector('.price').value) || 0;
+        const amt         = qty * price;
+        const delivrDate  = toDbDate(tr.querySelector('.delivr-date').value);
+        const specialData = tr.querySelector('.special-data').value.trim();
+        rows.push({ planDate: rowDate, itemCode, qty, price, amt, delivrDate, specialData });
+      });
+
+      if (hasError) { showToast('품목 또는 발주일자가 입력되지 않은 행이 있습니다.', 'error'); return; }
+      if (rows.length === 0) { showToast('등록할 발주 항목이 없습니다.', 'error'); return; }
+
+      const btn = document.querySelector('[onclick="savePlans()"]');
+      btn.disabled = true; btn.textContent = '저장 중...';
+      showLoading('발주 저장 중...');
+
+      try {
+        const res  = await fetch('/api/plans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rows })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`발주가 저장되었습니다. (번호: ${data.planSeqs.join(', ')})`);
+          document.getElementById('planBody').innerHTML = `<tr id="emptyRow"><td colspan="10" style="padding:40px; color:#aaa; font-size:13px;">행 추가 버튼을 눌러 발주 항목을 입력하세요.</td></tr>`;
+        } else {
+          showToast(data.message, 'error');
+        }
+      } catch {
+        showToast('저장 중 오류가 발생했습니다.', 'error');
+      } finally {
+        hideLoading();
+        btn.disabled = false; btn.innerHTML = '💾 저장';
+      }
+    }
+
+    // ── 품목 팝업 ──
+    let itemOffset  = 0;
+    let itemHasMore = false;
+    let itemLoading = false;
+    let itemKeyword = '';
+
+    async function openItemPopup(idx) {
+      currentRowIndex = idx;
+      document.getElementById('itemSearch').value = '';
+      document.getElementById('itemBody').innerHTML =
+        '<p style="padding:30px; color:#aaa; text-align:center; font-size:13px;">검색어를 입력하세요.</p>';
+      itemOffset = 0; itemHasMore = false; itemKeyword = '';
+      document.getElementById('itemPopup').classList.add('open');
+      setTimeout(() => document.getElementById('itemSearch').focus(), 100);
+
+      // 대분류 콤보 최초 로딩
+      const daeEl = document.getElementById('filterDae');
+      if (daeEl.options.length === 1) {
+        try {
+          const res  = await fetch('/api/items/classes/dae');
+          const data = await res.json();
+          data.data.forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d.Dae_Class_Code;
+            opt.textContent = d.Dae_Class_Name;
+            daeEl.appendChild(opt);
+          });
+        } catch {}
+      }
+    }
+
+    async function onDaeChange() {
+      const daeCode = document.getElementById('filterDae').value;
+      const jungEl  = document.getElementById('filterJung');
+      const soEl    = document.getElementById('filterSo');
+
+      jungEl.innerHTML = '<option value="">중분류 전체</option>';
+      soEl.innerHTML   = '<option value="">소분류 전체</option>';
+      jungEl.disabled  = true;
+      soEl.disabled    = true;
+
+      if (daeCode) {
+        try {
+          const res  = await fetch(`/api/items/classes/jung?daeCode=${encodeURIComponent(daeCode)}`);
+          const data = await res.json();
+          data.data.forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d.Jung_Class_Code;
+            opt.textContent = d.Jung_Class_Name;
+            jungEl.appendChild(opt);
+          });
+          jungEl.disabled = false;
+        } catch {}
+      }
+      searchItems();
+    }
+
+    async function onJungChange() {
+      const daeCode  = document.getElementById('filterDae').value;
+      const jungCode = document.getElementById('filterJung').value;
+      const soEl     = document.getElementById('filterSo');
+
+      soEl.innerHTML = '<option value="">소분류 전체</option>';
+      soEl.disabled  = true;
+
+      if (daeCode && jungCode) {
+        try {
+          const res  = await fetch(`/api/items/classes/so?daeCode=${encodeURIComponent(daeCode)}&jungCode=${encodeURIComponent(jungCode)}`);
+          const data = await res.json();
+          data.data.forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d.So_Class_Code;
+            opt.textContent = d.So_Class_Name;
+            soEl.appendChild(opt);
+          });
+          soEl.disabled = false;
+        } catch {}
+      }
+      searchItems();
+    }
+
+    function closeItemPopup() {
+      document.getElementById('itemPopup').classList.remove('open');
+      currentRowIndex = null;
+    }
+
+    async function searchItems() {
+      itemKeyword = document.getElementById('itemSearch').value.trim();
+      itemOffset  = 0;
+      itemHasMore = false;
+      document.getElementById('itemBody').innerHTML =
+        '<p style="padding:20px; color:#aaa; text-align:center; font-size:13px;">검색 중...</p>';
+      await fetchItems(true);
+    }
+
+    async function fetchItems(isNew = false) {
+      if (itemLoading) return;
+      itemLoading = true;
+      if (isNew) showLoading('품목 조회 중...');
+
+      try {
+        const daeCode  = document.getElementById('filterDae').value;
+        const jungCode = document.getElementById('filterJung').value;
+        const soCode   = document.getElementById('filterSo').value;
+        const params   = new URLSearchParams({ search: itemKeyword, offset: itemOffset });
+        if (daeCode)  params.set('daeCode',  daeCode);
+        if (jungCode) params.set('jungCode', jungCode);
+        if (soCode)   params.set('soCode',   soCode);
+        const res  = await fetch(`/api/items?${params}`);
+        const data = await res.json();
+        const tbody = document.getElementById('itemBody');
+
+        const container = document.getElementById('itemBody');
+
+        if (isNew) {
+          if (!data.success || data.data.length === 0) {
+            container.innerHTML = '<p style="padding:30px; color:#aaa; text-align:center; font-size:13px;">검색 결과가 없습니다.</p>';
+            return;
+          }
+          container.innerHTML = '';
+        }
+
+        // 기존 더보기 sentinel 제거
+        const sentinel = document.getElementById('itemLoadingRow');
+        if (sentinel) sentinel.remove();
+
+        data.data.forEach(item => {
+          const price = item.Dgoods_Plan_Price || 0;
+          const row   = document.createElement('div');
+          row.className = 'item-list-row';
+          row.innerHTML = `
+            <div class="item-list-info">
+              <div class="item-list-code">${item.Item_Code}</div>
+              <div class="item-list-name">${item.Item_Name}</div>
+              ${item.Model ? `<div class="item-list-model">${item.Model}</div>` : ''}
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div class="item-list-price">${formatNumber(price)}</div>
+              <div class="item-list-unit">${item.Base_Unit || ''}</div>
+            </div>
+          `;
+          row.addEventListener('click', () =>
+            selectItem(item.Item_Code, item.Item_Name, item.Model || '', price));
+          container.appendChild(row);
+        });
+
+        itemHasMore = data.hasMore;
+        itemOffset += data.data.length;
+
+        if (itemHasMore) {
+          const more = document.createElement('div');
+          more.id = 'itemLoadingRow';
+          more.style.cssText = 'padding:12px; color:#aaa; font-size:12px; text-align:center;';
+          more.textContent = '스크롤하여 더 보기...';
+          container.appendChild(more);
+        }
+      } catch {
+        if (isNew) {
+          document.getElementById('itemBody').innerHTML =
+            '<p style="padding:30px; color:#c53030; text-align:center; font-size:13px;">검색 오류가 발생했습니다.</p>';
+        }
+      } finally {
+        itemLoading = false;
+        if (isNew) hideLoading();
+      }
+    }
+
+    // 팝업 내 스크롤 감지 → 무한스크롤
+    document.querySelector('.popup-body').addEventListener('scroll', function () {
+      if (!itemHasMore || itemLoading) return;
+      const { scrollTop, scrollHeight, clientHeight } = this;
+      if (scrollTop + clientHeight >= scrollHeight - 80) {
+        fetchItems(false);
+      }
+    });
+
+    function selectItem(code, name, model, price) {
+      const tr = document.querySelector(`tr[data-row-idx="${currentRowIndex}"]`);
+      if (!tr) return;
+      tr.querySelector('.item-code').value  = code;
+      tr.querySelector('.item-name').value  = name;
+      tr.querySelector('.item-model').value = model;
+      tr.querySelector('.price').value      = price || 0;
+      calcAmt(currentRowIndex);
+      closeItemPopup();
+      // 수량 인풋 포커스
+      tr.querySelector('.qty').focus();
+    }
+
+    document.getElementById('itemPopup').addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeItemPopup();
+    });
+  </script>
+</body>
+</html>

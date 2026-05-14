@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>발주현황 — 서울산전 발주 포털</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="header" id="layoutHeader"></header>
+  <aside class="sidebar" id="layoutSidebar"></aside>
+
+  <main class="main-content">
+    <div class="page-header">
+      <div class="page-title">발주현황</div>
+      <div style="display:flex; gap:6px; align-items:center; font-size:12px; color:var(--text-sub);">
+        <span class="badge badge-wait">대기</span>
+        <span class="badge badge-approved">승인</span>
+        <span class="badge badge-partial">일부승인</span>
+        <span class="badge badge-rejected">반려</span>
+        <span class="badge badge-modified">수정됨</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🔍 조회 조건</div>
+      <div class="toolbar">
+        <div class="form-group">
+          <label>조회 기간</label>
+          <div class="date-range">
+            <input type="date" id="fromDate" class="form-control"
+                   onchange="if(this.value > document.getElementById('toDate').value) document.getElementById('toDate').value = this.value;">
+            <span>~</span>
+            <input type="date" id="toDate" class="form-control"
+                   onchange="if(this.value < document.getElementById('fromDate').value) document.getElementById('fromDate').value = this.value;">
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-primary" onclick="loadPlans()">조회</button>
+          <button class="btn btn-outline btn-sm" onclick="exportToExcel()">엑셀 다운로드</button>
+          <button class="btn btn-outline btn-sm" onclick="deleteSelected()">선택 삭제</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📊 발주 목록
+        <span id="totalCount" style="font-size:12px; font-weight:400; color:var(--text-sub); margin-left:8px;"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr id="planGrid">
+              <th style="width:36px;"><input type="checkbox" id="checkAll" onclick="toggleAll(this)"></th>
+              <th style="width:96px;">발주일자</th>
+              <th style="display:none;">발주번호</th>
+              <th style="display:none;">행</th>
+              <th style="width:110px;">품목코드</th>
+              <th style="min-width:150px;">품명</th>
+              <th style="min-width:110px;">규격</th>
+              <th style="width:76px;">발주수량</th>
+              <th style="width:76px;">납품수량</th>
+              <th style="width:100px;">단가</th>
+              <th style="width:110px;">금액</th>
+              <th style="width:96px;">납기일</th>
+              <th style="min-width:100px;">반려사유</th>
+              <th style="min-width:100px;">비고</th>
+              <th style="width:68px;">상태</th>
+              <th style="width:60px;">수정</th>
+            </tr>
+          </thead>
+          <tbody id="planBody">
+            <tr>
+              <td colspan="14" style="padding:50px; color:#bbb; font-size:13px;">
+                조회 기간을 선택하고 조회 버튼을 클릭하세요.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script src="/assets/js/common.js"></script>
+  <script>
+    const STATUS_BADGE = {
+      '0': '<span class="badge badge-wait">대기</span>',
+      '1': '<span class="badge badge-approved">승인</span>',
+      '2': '<span class="badge badge-rejected">반려</span>',
+      '3': '<span class="badge badge-modified">수정됨</span>',
+      '4': '<span class="badge badge-partial">일부승인</span>'
+    };
+
+    let planData    = [];
+    let planOffset  = 0;
+    let planHasMore = false;
+    let planLoading = false;
+    let isAdmin     = false;
+
+    (async () => {
+      const session = await checkSession();
+      if (!session) return;
+      isAdmin = !!session.isAdmin;
+      renderLayout('plan-status');
+      setHeaderUserInfo(session);
+
+      if (isAdmin) {
+        document.querySelector('#planGrid th:nth-child(4)').insertAdjacentHTML(
+          'afterend',
+          '<th style="width:110px;">거래처코드</th>'
+        );
+      }
+
+      const today    = new Date();
+      const firstDay = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+      document.getElementById('fromDate').value = firstDay;
+      document.getElementById('toDate').value   = today.toISOString().slice(0, 10);
+    })();
+
+    function colspan() { return isAdmin ? 17 : 16; }
+
+    function makeRow(row, i) {
+      const status  = row.Web_Status || '0';
+      const canEdit = status !== '1';
+      return `
+        <tr data-status="${status}" data-idx="${i}">
+          <td><input type="checkbox" class="row-check" data-idx="${i}" ${canEdit ? '' : 'disabled'}></td>
+          <td>${toDisplayDate(row.Dgoods_Plan_No_Date)}</td>
+          <td style="display:none;">${row.Dgoods_Plan_No_Seq}</td>
+          <td style="display:none;">${row.Dgoods_Plan_Row_Seq}</td>
+          ${isAdmin ? `<td style="font-size:12px;">${row.Deal_Com_Code || ''}</td>` : ''}
+          <td style="font-size:12px;">${row.Item_Code}</td>
+          <td style="text-align:left;">${row.Item_Name || ''}</td>
+          <td>${row.Model || '—'}</td>
+          <td style="text-align:right; font-weight:500;">${formatNumber(row.Dgoods_Plan_Qty)}</td>
+          <td style="text-align:right; font-weight:500;">${formatNumber(row.Dgoods_Qty)}</td>
+          <td style="text-align:right;">${formatNumber(row.Dgoods_Plan_Price)}</td>
+          <td style="text-align:right; font-weight:600; color:var(--charcoal);">${formatNumber(row.Dgoods_Plan_Amt)}</td>
+          <td>${toDisplayDate(row.Delivr_Date)}</td>
+          <td style="text-align:left; font-size:12px; color:var(--text-sub);">${row.GL_Rmk || ''}</td>
+          <td style="text-align:left; font-size:12px; color:var(--text-sub);">${row.Peculiar_Subject || ''}</td>
+          <td>${STATUS_BADGE[status] || STATUS_BADGE['0']}</td>
+          <td>${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="openEditModal(${i})">수정</button>` : '—'}</td>
+        </tr>`;
+    }
+
+    async function loadPlans() {
+      planData    = [];
+      planOffset  = 0;
+      planHasMore = false;
+
+      const tbody = document.getElementById('planBody');
+      tbody.innerHTML = `<tr id="planSentinel"><td colspan="${colspan()}" style="padding:40px; color:#bbb; font-size:13px;">조회 중...</td></tr>`;
+      document.getElementById('totalCount').textContent = '';
+
+      await fetchPlans(true);
+    }
+
+    async function fetchPlans(isNew = false) {
+      if (planLoading) return;
+      planLoading = true;
+      if (isNew) showLoading('발주 조회 중...');
+
+      try {
+        const fromDate = toDbDate(document.getElementById('fromDate').value);
+        const toDate   = toDbDate(document.getElementById('toDate').value);
+        const params   = new URLSearchParams({ offset: planOffset });
+        if (fromDate && toDate) { params.set('fromDate', fromDate); params.set('toDate', toDate); }
+
+        const res  = await fetch(`/api/plans?${params}`);
+        const data = await res.json();
+
+        if (!data.success) { if (isNew) showToast(data.message, 'error'); return; }
+
+        const tbody    = document.getElementById('planBody');
+        const sentinel = document.getElementById('planSentinel');
+        if (sentinel) sentinel.remove();
+
+        if (isNew && data.data.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="${colspan()}" style="padding:50px; color:#bbb; font-size:13px;">조회된 발주가 없습니다.</td></tr>`;
+          return;
+        }
+
+        const startIdx = planData.length;
+        tbody.insertAdjacentHTML('beforeend', data.data.map((row, j) => makeRow(row, startIdx + j)).join(''));
+
+        planData    = planData.concat(data.data);
+        planHasMore = data.hasMore;
+        planOffset  += data.data.length;
+
+        document.getElementById('totalCount').textContent =
+          planHasMore ? `${planData.length}건+` : `총 ${planData.length}건`;
+
+        if (planHasMore) {
+          const tr = document.createElement('tr');
+          tr.id = 'planSentinel';
+          tr.innerHTML = `<td colspan="${colspan()}" style="padding:12px; color:#aaa; font-size:12px; text-align:center;">스크롤하여 더 보기...</td>`;
+          tbody.appendChild(tr);
+        }
+      } catch {
+        if (isNew) {
+          document.getElementById('planBody').innerHTML =
+            `<tr><td colspan="${colspan()}" style="padding:40px; color:#c53030; font-size:13px;">조회 중 오류가 발생했습니다.</td></tr>`;
+        }
+      } finally {
+        planLoading = false;
+        if (isNew) hideLoading();
+      }
+    }
+
+    window.addEventListener('scroll', () => {
+      if (!planHasMore || planLoading) return;
+      const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
+      if (scrollTop + clientHeight >= scrollHeight - 200) fetchPlans(false);
+    });
+
+    function toggleAll(master) {
+      document.querySelectorAll('.row-check:not(:disabled)').forEach(cb => { cb.checked = master.checked; });
+    }
+
+    async function deleteSelected() {
+      const checked = [...document.querySelectorAll('.row-check:checked')];
+      if (checked.length === 0) { showToast('삭제할 항목을 선택하세요.', 'error'); return; }
+      if (!confirm(`선택한 ${checked.length}건을 삭제하시겠습니까?`)) return;
+
+      showLoading('삭제 중...');
+      let failCount = 0;
+      for (const cb of checked) {
+        const row = planData[cb.dataset.idx];
+        const { Dgoods_Plan_No_Date: d, Dgoods_Plan_No_Seq: s, Dgoods_Plan_Row_Seq: r } = row;
+        try {
+          const res  = await fetch(`/api/plans/${d}/${s}/${r}`, { method: 'DELETE' });
+          const data = await res.json();
+          if (!data.success) failCount++;
+        } catch { failCount++; }
+      }
+
+      hideLoading();
+      showToast(
+        failCount === 0 ? '선택한 발주가 삭제되었습니다.' : `${failCount}건 삭제에 실패했습니다.`,
+        failCount === 0 ? 'success' : 'error'
+      );
+      await loadPlans();
+    }
+
+    function openEditModal(idx) {
+      const row       = planData[idx];
+      const newQty    = prompt(`수량 수정 (현재: ${row.Dgoods_Plan_Qty})`, row.Dgoods_Plan_Qty);
+      if (newQty === null) return;
+      const newDelivr = prompt(`납기일 수정 (현재: ${toDisplayDate(row.Delivr_Date)}\n형식: yyyy-MM-dd)`, toDisplayDate(row.Delivr_Date));
+      if (newDelivr === null) return;
+      const newNote   = prompt('비고 수정', row.Peculiar_Subject || '');
+      if (newNote === null) return;
+
+      const qty        = parseFloat(newQty) || 0;
+      const price      = row.Dgoods_Plan_Price;
+      const amt        = qty * price;
+      const delivrDate = toDbDate(newDelivr);
+      const { Dgoods_Plan_No_Date: d, Dgoods_Plan_No_Seq: s, Dgoods_Plan_Row_Seq: r } = row;
+
+      fetch(`/api/plans/${d}/${s}/${r}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qty, price, amt, delivrDate, specialData: newNote })
+      })
+        .then(res => res.json())
+        .then(data => {
+          showToast(data.success ? '발주가 수정되었습니다.' : data.message, data.success ? 'success' : 'error');
+          if (data.success) loadPlans();
+        })
+        .catch(() => showToast('수정 중 오류가 발생했습니다.', 'error'));
+    }
+
+    function exportToExcel() {
+      if (planData.length === 0) { showToast('조회된 데이터가 없습니다.', 'error'); return; }
+
+      const STATUS_TEXT = { '0': '대기', '1': '승인', '2': '반려', '3': '수정됨', '4': '일부승인' };
+
+      const rows = planData.map(row => {
+        const r = {};
+        if (isAdmin) r['거래처코드'] = row.Deal_Com_Code || '';
+        r['발주일자']  = toDisplayDate(row.Dgoods_Plan_No_Date);
+        r['품목코드']  = row.Item_Code;
+        r['품명']      = row.Item_Name  || '';
+        r['규격']      = row.Model      || '';
+        r['발주수량']  = row.Dgoods_Plan_Qty;
+        r['납품수량']  = row.Dgoods_Qty;
+        r['단가']      = row.Dgoods_Plan_Price;
+        r['금액']      = row.Dgoods_Plan_Amt;
+        r['납기일']    = toDisplayDate(row.Delivr_Date);
+        r['반려사유']  = row.GL_Rmk          || '';
+        r['비고']      = row.Peculiar_Subject || '';
+        r['상태']      = STATUS_TEXT[row.Web_Status] || '대기';
+        return r;
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '발주현황');
+
+      const today = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `발주현황_${today}.xlsx`);
+    }
+  </script>
+</body>
+</html>

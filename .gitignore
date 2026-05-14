@@ -1,0 +1,5 @@
+node_modules/
+uploads/notice/*
+!uploads/notice/.gitkeep
+.env
+*.log

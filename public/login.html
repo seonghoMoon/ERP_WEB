@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>로그인 — 서울산전 발주 포털</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+  <div class="login-page">
+
+    <!-- 왼쪽 브랜드 패널 -->
+    <div class="login-brand">
+      <div class="brand-icon">SE</div>
+      <h1>서울산전<br>발주 포털</h1>
+      <p>거래처 담당자를 위한<br>온라인 발주 관리 시스템입니다.</p>
+      <div class="brand-features">
+        <div class="feature-item">실시간 발주 등록 및 현황 조회</div>
+        <div class="feature-item">승인·반려 상태 즉시 확인</div>
+        <div class="feature-item">거래처별 단가 자동 적용</div>
+        <div class="feature-item">공지사항 및 첨부파일 열람</div>
+      </div>
+    </div>
+
+    <!-- 오른쪽 로그인 폼 -->
+    <div class="login-form-wrap">
+      <div class="form-header">
+        <div class="subtitle">Seoul IEC Co., Ltd.</div>
+        <h2>로그인</h2>
+      </div>
+
+      <div id="loginError" class="alert alert-error" style="display:none;"></div>
+
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="userId">아이디</label>
+          <input type="text" id="userId" name="userId" class="form-control"
+                 placeholder="아이디를 입력하세요" autocomplete="username" required>
+        </div>
+        <div class="form-group" style="margin-bottom:24px;">
+          <label for="password">비밀번호</label>
+          <input type="password" id="password" name="password" class="form-control"
+                 placeholder="비밀번호를 입력하세요" autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%; justify-content:center;">
+          로그인
+        </button>
+      </form>
+
+      <div class="form-footer">
+        로그인 문의: 서울산전 영업팀<br>
+        © 2025 Seoul IEC Co., Ltd. All rights reserved.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errorEl = document.getElementById('loginError');
+      const btn = e.target.querySelector('button[type=submit]');
+      errorEl.style.display = 'none';
+      btn.disabled = true;
+      btn.textContent = '로그인 중...';
+
+      const userId   = document.getElementById('userId').value.trim();
+      const password = document.getElementById('password').value;
+
+      try {
+        const res  = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, password })
+        });
+        const data = await res.json();
+
+        if (data.success) {
+          location.href = '/main.html';
+        } else {
+          errorEl.textContent = data.message || '로그인에 실패했습니다.';
+          errorEl.style.display = 'flex';
+          btn.disabled = false;
+          btn.textContent = '로그인';
+        }
+      } catch {
+        errorEl.textContent = '서버 연결에 실패했습니다.';
+        errorEl.style.display = 'flex';
+        btn.disabled = false;
+        btn.textContent = '로그인';
+      }
+    });
+  </script>
+</body>
+</html>
